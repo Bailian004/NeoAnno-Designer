@@ -29,6 +29,9 @@ export class GeneticSolver {
   private lastPlacedPos: { x: number, y: number } | null = null;
   public errors: string[] = [];
 
+  // Optimization: Track buildings by type for O(1) lookups
+  private placedBuildingsByType: Map<string, PlacedBuilding[]> = new Map();
+
   private readonly BLOCK_W = 15; 
   private readonly BLOCK_H = 9; 
 
@@ -47,6 +50,7 @@ export class GeneticSolver {
 
   public init(genome?: CityGenome) {
       this.currentGenome = [];
+      this.placedBuildingsByType.clear();
       this.occupied.clear();
     this.roadCells.clear();
       this.errors = [];
@@ -382,15 +386,23 @@ export class GeneticSolver {
 
       // Collect warehouse/market road contact points
       const targetRoads = new Set<string>();
-      this.currentGenome.forEach(b => {
-          const def = this.definitions.find(d => d.id === b.definitionId);
-          if (!def) return;
-          const isWarehouse = b.definitionId === this.warehouseDefId || def.name.toLowerCase().includes('market');
-          if (!isWarehouse) return;
-          this.getAdjacentRoadCells(b.x, b.y, def.width, def.height).forEach(cell => {
-              if (this.roadCells.has(cell)) targetRoads.add(cell);
-          });
-      });
+
+      // OPTIMIZATION: Iterate only relevant building types
+      for (const [typeId, buildings] of this.placedBuildingsByType) {
+          const def = this.definitions.find(d => d.id === typeId);
+          if (!def) continue;
+
+          // Check if this type is a warehouse or market
+          const isWarehouse = typeId === this.warehouseDefId || def.name.toLowerCase().includes('market');
+          if (!isWarehouse) continue;
+
+          // Add roads for all buildings of this type
+          for (const b of buildings) {
+              this.getAdjacentRoadCells(b.x, b.y, def.width, def.height).forEach(cell => {
+                  if (this.roadCells.has(cell)) targetRoads.add(cell);
+              });
+          }
+      }
 
       // Allow initial placement when no warehouses yet or placing a warehouse
       if (targetRoads.size === 0 || defId === this.warehouseDefId) return true;
@@ -432,10 +444,13 @@ export class GeneticSolver {
       const newCenterY = y + def.height / 2;
       
       // Check all existing service buildings of the same type
-      for (const placed of this.currentGenome) {
-          const placedDef = this.definitions.find(d => d.id === placed.definitionId);
-          if (!placedDef || placedDef.category !== 'Public') continue;
-          if (placed.definitionId !== defId) continue; // Only check same building type
+      const existing = this.placedBuildingsByType.get(defId);
+      if (!existing) return false;
+
+      for (const placed of existing) {
+          // Since we iterate by type (guaranteed by map key), placedDef is same as def.
+          // Initial check ensures def.category === 'Public', so all placed buildings here are Public.
+          const placedDef = def;
           
           const placedRange = placedDef.influenceRange || 0;
           const placedRadius = placedDef.influenceRadius || 0;
@@ -482,7 +497,14 @@ export class GeneticSolver {
   private placeExplicit(defId: string, x: number, y: number, uid: string, isModule: boolean = false, parentId?: string) {
       const def = this.definitions.find(d => d.id === defId);
       if (!def) return;
-      this.currentGenome.push({ uid, definitionId: defId, x, y, rotation: 0, isModule, parentId });
+      const building: PlacedBuilding = { uid, definitionId: defId, x, y, rotation: 0, isModule, parentId };
+      this.currentGenome.push(building);
+
+      if (!this.placedBuildingsByType.has(defId)) {
+          this.placedBuildingsByType.set(defId, []);
+      }
+      this.placedBuildingsByType.get(defId)!.push(building);
+
       for(let i=0; i<def.width; i++) {
           for(let j=0; j<def.height; j++) {
               const key = `${x+i},${y+j}`;
