@@ -34,7 +34,14 @@ export function buildDependencyGraph(): DependencyGraph {
 
   // Build a quick lookup map for workforce from generatedProductionChains using canonical mapping
   const workforceMap = new Map<string, Record<string, number>>();
+  // Also build a rate map for lookup
+  const rateMap = new Map<string, number>();
+
   productionChains.forEach(chain => {
+    const rate = chain.cycleTime > 0 ? (60 / chain.cycleTime) * (chain.outputAmount || 1) : 1;
+    rateMap.set(chain.name, rate);
+    rateMap.set(canonicalizeBuilding(chain.name), rate);
+
     if (!chain.workforce) return;
     const canonical = canonicalizeBuilding(chain.name);
     const wf = { [chain.workforce.type]: chain.workforce.amount } as Record<string, number>;
@@ -43,9 +50,15 @@ export function buildDependencyGraph(): DependencyGraph {
     const mappedGen = getGeneratedNameForBuilding(canonical);
     if (mappedGen) workforceMap.set(mappedGen, wf);
   });
+
   const getWorkforce = (buildingName: string): Record<string, number> => {
     const canonical = canonicalizeBuilding(buildingName);
     return workforceMap.get(canonical) || workforceMap.get(buildingName) || {};
+  };
+
+  const getRate = (buildingName: string): number => {
+    const canonical = canonicalizeBuilding(buildingName);
+    return rateMap.get(canonical) || rateMap.get(buildingName) || 1;
   };
 
   // Process each production definition from PRODUCTION_CHAINS_FULL
@@ -92,6 +105,35 @@ export function buildDependencyGraph(): DependencyGraph {
         if (!edges.get(building)!.includes(building)) {
           edges.get(building)!.push(building);
         }
+      }
+
+      // Handle alternatives if present
+      if (link.alternatives && Array.isArray(link.alternatives)) {
+        link.alternatives.forEach((altBuilding: string) => {
+          // If node doesn't exist, create it
+          if (!nodes.has(altBuilding)) {
+            nodes.set(altBuilding, {
+              buildingName: altBuilding,
+              inputGoods: [], // Assume alternatives are base producers/simple for now
+              outputGood: building, // Produces the primary building's good
+              outputRate: getRate(altBuilding),
+              workforceNeeded: getWorkforce(altBuilding),
+              icon: undefined
+            });
+
+            // Register as producer for the primary building
+            if (!edges.has(building)) { edges.set(building, []); }
+            if (!edges.get(building)!.includes(altBuilding)) {
+              edges.get(building)!.push(altBuilding);
+            }
+          } else {
+             // If node exists, ensure it is linked as producer for the current good (building)
+             if (!edges.has(building)) { edges.set(building, []); }
+             if (!edges.get(building)!.includes(altBuilding)) {
+               edges.get(building)!.push(altBuilding);
+             }
+          }
+        });
       }
       
       // Track that this building is an input to parent
@@ -151,7 +193,8 @@ export function calculateUpstreamProduction(
   targetGood: string,
   targetRate: number, // tons per minute needed
   graph: DependencyGraph,
-  includeElectricity: boolean = false
+  includeElectricity: boolean = false,
+  preferredProducers?: Map<string, string> // good/product -> producer building name
 ): ProductionRequirement[] {
   const requirements: Map<string, ProductionRequirement> = new Map();
   const visited = new Set<string>();
@@ -175,8 +218,22 @@ export function calculateUpstreamProduction(
       return;
     }
 
-    // Use first producer (TODO: allow user selection or best match)
-    const producer = producers[0];
+    // Use first producer or user selection
+    let producer = producers[0];
+
+    // Check for user preference
+    if (preferredProducers) {
+      // Try exact good name, or canonical product name
+      const prefs = [good, canonicalizeProduct(good)];
+      for (const pKey of prefs) {
+        const preferred = preferredProducers.get(pKey);
+        if (preferred && producers.includes(preferred)) {
+          producer = preferred;
+          break;
+        }
+      }
+    }
+
     const node = graph.nodes.get(producer);
     if (!node) return;
 
@@ -220,7 +277,8 @@ export function calculateUpstreamProduction(
 export function optimizeProductionChain(
   consumption: Record<string, number>, // good -> tons per minute
   includeElectricity: boolean = false,
-  tradeGoods: Set<string> = new Set() // goods to import instead of produce
+  tradeGoods: Set<string> = new Set(), // goods to import instead of produce
+  preferredProducers?: Map<string, string>
 ): Record<string, number> {
   const graph = buildDependencyGraph();
   const allRequirements = new Map<string, number>();
@@ -229,7 +287,7 @@ export function optimizeProductionChain(
     // Skip if trading this good
     if (tradeGoods.has(good)) return;
 
-    const requirements = calculateUpstreamProduction(good, rate, graph, includeElectricity);
+    const requirements = calculateUpstreamProduction(good, rate, graph, includeElectricity, preferredProducers);
     
     requirements.forEach(req => {
       const current = allRequirements.get(req.buildingName) || 0;
@@ -246,7 +304,8 @@ export function optimizeProductionChain(
 export function optimizeProductionChainWithWorkforce(
   consumption: Record<string, number>,
   includeElectricity: boolean = false,
-  tradeGoods: Set<string> = new Set()
+  tradeGoods: Set<string> = new Set(),
+  preferredProducers?: Map<string, string>
 ): ProductionResult {
   const graph = buildDependencyGraph();
   const allRequirements = new Map<string, number>();
@@ -255,7 +314,7 @@ export function optimizeProductionChainWithWorkforce(
   Object.entries(consumption).forEach(([good, rate]) => {
     if (tradeGoods.has(good)) return;
 
-    const requirements = calculateUpstreamProduction(good, rate, graph, includeElectricity);
+    const requirements = calculateUpstreamProduction(good, rate, graph, includeElectricity, preferredProducers);
     requirements.forEach(req => {
       const current = allRequirements.get(req.buildingName) || 0;
       const newCount = current + req.count;
