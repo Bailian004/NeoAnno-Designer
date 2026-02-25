@@ -261,7 +261,7 @@ export class GeneticSolver {
       else y = (this.center.y - Math.floor(this.BLOCK_H/2)) - (Math.abs(v) * this.BLOCK_H);
 
       if (!this.isInBounds(x, y, this.BLOCK_W, this.BLOCK_H)) return false;
-      if (this.isOccupied(x, y, this.BLOCK_W, this.BLOCK_H)) return false;
+      if (!this.isAreaFree(x, y, this.BLOCK_W, this.BLOCK_H)) return false;
 
       let gene = BlockGene.RESIDENTIAL_TIER1;
       if (this.blueprint) {
@@ -287,7 +287,7 @@ export class GeneticSolver {
               
               // REQUIREMENT 2: Must be adjacent to road in city mode
               // REQUIREMENT 3: Check service overlap
-              if (this.canPlace(cx, cy, svcDef.width, svcDef.height) && 
+              if (this.isAreaFree(cx, cy, svcDef.width, svcDef.height) &&
                   this.hasWarehouseConnection(cx, cy, svcDef.width, svcDef.height, svcId) &&
                   !this.hasExcessiveServiceOverlap(svcId, cx, cy)) {
                   this.place(svcId, cx, cy);
@@ -310,7 +310,7 @@ export class GeneticSolver {
           // Try corner placement for small services
           // REQUIREMENT 2: Must be adjacent to road in city mode
           // REQUIREMENT 3: Check service overlap
-          if (this.canPlace(x+1, y+1, svcDef.width, svcDef.height) &&
+          if (this.isAreaFree(x+1, y+1, svcDef.width, svcDef.height) &&
               this.hasWarehouseConnection(x+1, y+1, svcDef.width, svcDef.height, svcId) &&
               !this.hasExcessiveServiceOverlap(svcId, x+1, y+1)) {
               this.place(svcId, x+1, y+1);
@@ -342,7 +342,7 @@ export class GeneticSolver {
               const def = this.definitions.find(d => d.id === id)!;
               
               // REQUIREMENT 2: All buildings in city mode must be adjacent to roads
-              if (this.canPlace(px, py, def.width, def.height) &&
+              if (this.isAreaFree(px, py, def.width, def.height) &&
                   this.hasWarehouseConnection(px, py, def.width, def.height, def.id)) {
                   this.place(id, px, py);
                   queue.shift();
@@ -497,8 +497,6 @@ export class GeneticSolver {
       for(let j=0; j<this.BLOCK_H; j++) { this.ensureRoad(x, y+j); this.ensureRoad(x+this.BLOCK_W-1, y+j); } 
   }
     private ensureRoad(x: number, y: number) { if (!this.occupied.has(`${x},${y}`)) { this.place(this.roadDefId, x, y); } }
-  private isOccupied(x: number, y: number, w: number, h: number): boolean { return !this.isAreaFree(x, y, w, h); }
-  private canPlace(x: number, y: number, w: number, h: number): boolean { return this.isAreaFree(x, y, w, h); }
   private isInBounds(x: number, y: number, w: number, h: number): boolean { return x >= 0 && y >= 0 && x + w <= this.params.areaWidth && y + h <= this.params.areaHeight; }
   private generateSpiral(rings: number): {u: number, v: number}[] { const coords: {u: number, v: number}[] = []; let x = 0, y = 0; let dx = 0, dy = -1; for (let i = 0; i < rings * rings * 4; i++) { if (Math.abs(x) <= rings && Math.abs(y) <= rings) coords.push({u: x, v: y}); if (x === y || (x < 0 && x === -y) || (x > 0 && x === 1 - y)) { const temp = dx; dx = -dy; dy = temp; } x += dx; y += dy; } return coords; }
   
