@@ -22,6 +22,7 @@ export class GeneticSolver {
   private warehouseDefId: string; 
   
   private spiralGrid: {u: number, v: number}[] = [];
+  private static spiralCache: Map<number, {u: number, v: number}[]> = new Map();
   private currentSpiralIndex = 0;
   public isFinished: boolean = false;
   
@@ -182,23 +183,24 @@ export class GeneticSolver {
       }
 
       const searchCenter = this.lastPlacedPos || this.center;
-      for (let r = 0; r < searchRadius; r += step) {
-          const ring = this.generateSpiral(r / step); 
-          for (const point of ring) {
-              const x = searchCenter.x + (point.u * step);
-              const y = searchCenter.y + (point.v * step);
-              
-              if (!this.isInBounds(x, y, def.width, def.height)) continue;
-              
-              if (this.isAreaFree(x, y, def.width, def.height)) {
-                  if (this.hasWarehouseConnection(x, y, def.width, def.height, def.id)) {
-                      const parentId = generateId();
-                      this.placeExplicit(id, x, y, parentId, false);
-                      if (def.farmConfig) this.placeOrganicModules(x, y, def, parentId);
-                      this.lastPlacedPos = {x, y};
-                      queue.shift();
-                      return true;
-                  }
+
+      const maxRings = Math.ceil(searchRadius / step);
+      const spiral = this.getSpiral(maxRings);
+
+      for (const point of spiral) {
+          const x = searchCenter.x + (point.u * step);
+          const y = searchCenter.y + (point.v * step);
+
+          if (!this.isInBounds(x, y, def.width, def.height)) continue;
+
+          if (this.isAreaFree(x, y, def.width, def.height)) {
+              if (this.hasWarehouseConnection(x, y, def.width, def.height, def.id)) {
+                  const parentId = generateId();
+                  this.placeExplicit(id, x, y, parentId, false);
+                  if (def.farmConfig) this.placeOrganicModules(x, y, def, parentId);
+                  this.lastPlacedPos = {x, y};
+                  queue.shift();
+                  return true;
               }
           }
       }
@@ -500,6 +502,16 @@ export class GeneticSolver {
   private isOccupied(x: number, y: number, w: number, h: number): boolean { return !this.isAreaFree(x, y, w, h); }
   private canPlace(x: number, y: number, w: number, h: number): boolean { return this.isAreaFree(x, y, w, h); }
   private isInBounds(x: number, y: number, w: number, h: number): boolean { return x >= 0 && y >= 0 && x + w <= this.params.areaWidth && y + h <= this.params.areaHeight; }
+
+  private getSpiral(radius: number): {u: number, v: number}[] {
+      if (GeneticSolver.spiralCache.has(radius)) {
+          return GeneticSolver.spiralCache.get(radius)!;
+      }
+      const spiral = this.generateSpiral(radius);
+      GeneticSolver.spiralCache.set(radius, spiral);
+      return spiral;
+  }
+
   private generateSpiral(rings: number): {u: number, v: number}[] { const coords: {u: number, v: number}[] = []; let x = 0, y = 0; let dx = 0, dy = -1; for (let i = 0; i < rings * rings * 4; i++) { if (Math.abs(x) <= rings && Math.abs(y) <= rings) coords.push({u: x, v: y}); if (x === y || (x < 0 && x === -y) || (x > 0 && x === 1 - y)) { const temp = dx; dx = -dy; dy = temp; } x += dx; y += dy; } return coords; }
   
   public getBest() { return { genome: this.currentGenome, fitness: this.currentGenome.length, errors: this.errors }; }
