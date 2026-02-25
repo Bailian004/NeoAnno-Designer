@@ -12,7 +12,8 @@ export class GeneticSolver {
   private mode: SolverMode;
 
   private spineQueue: string[] = []; // Monuments / Warehouses / Major Services (Church)
-  private localQueue: string[] = []; // Minor Services / Production (Pub, Fire)
+  private localQueue: string[] = []; // Minor Services (Pub, Fire)
+  private productionQueue: string[] = []; // Production Chains (Factories)
   private houseQueue: string[] = []; // Residences / Farms
   
   private occupied: Set<string> = new Set();
@@ -60,6 +61,7 @@ export class GeneticSolver {
 
       const spine: string[] = [];
       const local: string[] = [];
+      const production: string[] = [];
       const houses: string[] = [];
 
       const allRequests: {id: string}[] = [];
@@ -83,14 +85,10 @@ export class GeneticSolver {
               } else local.push(id);
           } else {
                // CITY MODE SORTING
-               // NOTE: For now, allow Production buildings in city mode
-               // TODO: Separate production chains to external areas
+               // Separated production chains to external areas (productionQueue)
                if (def.category === 'Production') {
-                  local.push(id); // Place in local queue
-                  // Skip the filter for now to allow full layouts
-               } else
-               
-               if (def.category === 'Public') {
+                  production.push(id);
+               } else if (def.category === 'Public') {
                   // Major services (Church, School, Bank) -> Spine
                   // Minor services (Pub, Fire, Police) -> Local
                   const r = def.influenceRadius || def.influenceRange || 0;
@@ -112,6 +110,7 @@ export class GeneticSolver {
 
       this.spineQueue = spine.sort(sizeSort);
       this.localQueue = local.sort(sizeSort);
+      this.productionQueue = production.sort(sizeSort);
       this.houseQueue = houses.sort(sizeSort);
   }
 
@@ -252,7 +251,7 @@ export class GeneticSolver {
 
   // --- CITY LOGIC (RESTORED) ---
   private processChunk(u: number, v: number): boolean {
-      if (this.houseQueue.length === 0 && this.localQueue.length === 0 && this.spineQueue.length === 0) return false;
+      if (this.houseQueue.length === 0 && this.localQueue.length === 0 && this.spineQueue.length === 0 && this.productionQueue.length === 0) return false;
 
       const x = this.center.x + (u * this.BLOCK_W);
       let y = 0; 
@@ -272,6 +271,19 @@ export class GeneticSolver {
           }
       }
       if (gene === BlockGene.EMPTY) return false;
+
+      // 0. Production Block (External Areas)
+      // If we are far enough from center, prioritize production placement
+      const dist = Math.max(Math.abs(u), Math.abs(v));
+      const isExternal = dist > 2; // Leave 5x5 center for city
+      const isIndustrial = gene === BlockGene.INDUSTRY_LIGHT || gene === BlockGene.INDUSTRY_HEAVY;
+
+      if ((isExternal || isIndustrial) && this.productionQueue.length > 0) {
+          // If explicitly industrial gene OR external area + has production items
+          this.buildRoadRect(x, y);
+          this.fillProductionBlock(x, y);
+          return true;
+      }
 
       // 1. Service Hub (Spine Queue) - Major Public Buildings
       if (gene === BlockGene.SERVICE_HUB || gene === BlockGene.RESIDENTIAL_TIER2) {
@@ -346,6 +358,46 @@ export class GeneticSolver {
                   this.hasWarehouseConnection(px, py, def.width, def.height, def.id)) {
                   this.place(id, px, py);
                   queue.shift();
+                  px += def.width;
+              } else {
+                  px++;
+              }
+          }
+      }
+  }
+
+  private fillProductionBlock(x: number, y: number) {
+      const minX = x + 1;
+      const maxX = x + 13;
+      const minY = y + 1;
+      const maxY = y + this.BLOCK_H - 1;
+
+      // Simple packing for production
+      for (let py = minY; py < maxY; py++) {
+          let px = minX;
+          while (px <= maxX) {
+              if (this.productionQueue.length === 0) return;
+              const id = this.productionQueue[0];
+              const def = this.definitions.find(d => d.id === id)!;
+
+              if (py + def.height > maxY + 1) {
+                   // Won't fit vertically in the remaining space of this block
+                   // But since we are iterating py, maybe we just skip this x and try next py?
+                   // No, py is the row. If building height > remaining height, we should break for this x?
+                   // The logic here: py is the top-left y.
+                   // If py + def.height > maxY + 1, it goes out of bounds.
+                   // So we can't place it at py. We can't place it at any later py either if we assume items are sorted by size (maybe?).
+                   // If items are not sorted by height, maybe a smaller one fits?
+                   // But we only look at head of queue. So we get stuck.
+                   // If we can't place the head item, we should probably stop filling this block or try to find another spot.
+                   // But since we iterate py, eventually we fail.
+                   break;
+              }
+
+              if (this.canPlace(px, py, def.width, def.height) &&
+                  this.hasWarehouseConnection(px, py, def.width, def.height, def.id)) {
+                  this.place(id, px, py);
+                  this.productionQueue.shift();
                   px += def.width;
               } else {
                   px++;
