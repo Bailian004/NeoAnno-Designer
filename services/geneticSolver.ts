@@ -4,6 +4,10 @@ const generateId = () => Math.random().toString(36).substring(2, 9);
 
 export type SolverMode = 'city' | 'industry';
 
+const GRID_OCCUPIED = 1;
+const GRID_ROAD = 2;
+const GRID_WAREHOUSE_ADJACENT = 4;
+
 export class GeneticSolver {
   private params: SolverParams;
   private definitions: BuildingDefinition[];
@@ -15,8 +19,7 @@ export class GeneticSolver {
   private localQueue: string[] = []; // Minor Services / Production (Pub, Fire)
   private houseQueue: string[] = []; // Residences / Farms
   
-  private occupied: Set<string> = new Set();
-    private roadCells: Set<string> = new Set();
+  private grid: Uint8Array;
   private center: { x: number, y: number };
   private roadDefId: string;
   private warehouseDefId: string; 
@@ -28,6 +31,7 @@ export class GeneticSolver {
   // Tracking
   private lastPlacedPos: { x: number, y: number } | null = null;
   public errors: string[] = [];
+  private warehouseConnectionCount: number = 0;
 
   private readonly BLOCK_W = 15; 
   private readonly BLOCK_H = 9; 
@@ -36,6 +40,7 @@ export class GeneticSolver {
     this.params = params;
     this.definitions = definitions;
     this.mode = mode;
+    this.grid = new Uint8Array(params.areaWidth * params.areaHeight);
     this.center = { x: Math.floor(params.areaWidth / 2), y: Math.floor(params.areaHeight / 2) };
     
     const roadDef = definitions.find(d => d.name.toLowerCase().includes('road') || d.id === 'Street_1x1');
@@ -47,15 +52,23 @@ export class GeneticSolver {
 
   public init(genome?: CityGenome) {
       this.currentGenome = [];
-      this.occupied.clear();
-    this.roadCells.clear();
+      this.grid.fill(0);
+      this.warehouseConnectionCount = 0;
       this.errors = [];
       this.isFinished = false;
       this.currentSpiralIndex = 0;
       this.blueprint = genome || null;
       this.lastPlacedPos = null;
 
-      this.params.blockedCells.forEach(cell => this.occupied.add(cell));
+      const width = this.params.areaWidth;
+      const height = this.params.areaHeight;
+
+      this.params.blockedCells.forEach(cell => {
+          const [x, y] = cell.split(',').map(Number);
+          if (x >= 0 && x < width && y >= 0 && y < height) {
+              this.grid[y * width + x] |= GRID_OCCUPIED;
+          }
+      });
       this.spiralGrid = this.generateSpiral(Math.max(50, Math.ceil(this.params.areaWidth / 2)));
 
       const spine: string[] = [];
@@ -369,47 +382,65 @@ export class GeneticSolver {
           [array[i], array[j]] = [array[j], array[i]];
       }
   }
-  private getAdjacentRoadCells(x: number, y: number, w: number, h: number): string[] {
-      const adj: string[] = [];
-      for(let i=0; i<w; i++) { if (this.isRoadAt(x+i, y-1)) adj.push(`${x+i},${y-1}`); if (this.isRoadAt(x+i, y+h)) adj.push(`${x+i},${y+h}`); }
-      for(let j=0; j<h; j++) { if (this.isRoadAt(x-1, y+j)) adj.push(`${x-1},${y+j}`); if (this.isRoadAt(x+w, y+j)) adj.push(`${x+w},${y+j}`); }
+  private getAdjacentRoadsPacked(x: number, y: number, w: number, h: number): number[] {
+      const adj: number[] = [];
+      const check = (px: number, py: number) => {
+          if (this.isRoadAt(px, py)) {
+              adj.push((py << 16) | px);
+          }
+      }
+      for(let i=0; i<w; i++) { check(x+i, y-1); check(x+i, y+h); }
+      for(let j=0; j<h; j++) { check(x-1, y+j); check(x+w, y+j); }
       return adj;
   }
 
   private hasWarehouseConnection(x: number, y: number, w: number, h: number, defId: string): boolean {
-      const startRoads = this.getAdjacentRoadCells(x, y, w, h);
+      if (this.warehouseConnectionCount === 0 || defId === this.warehouseDefId) return true;
+
+      const width = this.params.areaWidth;
+      const height = this.params.areaHeight;
+      const startRoads = this.getAdjacentRoadsPacked(x, y, w, h);
       if (startRoads.length === 0) return false;
 
-      // Collect warehouse/market road contact points
-      const targetRoads = new Set<string>();
-      this.currentGenome.forEach(b => {
-          const def = this.definitions.find(d => d.id === b.definitionId);
-          if (!def) return;
-          const isWarehouse = b.definitionId === this.warehouseDefId || def.name.toLowerCase().includes('market');
-          if (!isWarehouse) return;
-          this.getAdjacentRoadCells(b.x, b.y, def.width, def.height).forEach(cell => {
-              if (this.roadCells.has(cell)) targetRoads.add(cell);
-          });
-      });
-
-      // Allow initial placement when no warehouses yet or placing a warehouse
-      if (targetRoads.size === 0 || defId === this.warehouseDefId) return true;
-
-      const visited = new Set<string>(startRoads);
+      const visited = new Set<number>(startRoads);
       const queue = [...startRoads];
 
       while (queue.length > 0) {
-          const cell = queue.shift()!;
-          if (targetRoads.has(cell)) return true;
+          const packed = queue.shift()!;
+          const cx = packed & 0xFFFF;
+          const cy = packed >>> 16;
+          const idx = cy * width + cx;
 
-          const [cx, cy] = cell.split(',').map(Number);
-          const neighbors = [[cx+1, cy], [cx-1, cy], [cx, cy+1], [cx, cy-1]];
-          for (const [nx, ny] of neighbors) {
-              const key = `${nx},${ny}`;
-              if (visited.has(key)) continue;
-              if (!this.roadCells.has(key)) continue;
-              visited.add(key);
-              queue.push(key);
+          if (this.grid[idx] & GRID_WAREHOUSE_ADJACENT) return true;
+
+          // Neighbors
+          if (cx + 1 < width) {
+             const nIdx = idx + 1;
+             if ((this.grid[nIdx] & GRID_ROAD)) {
+                 const nPacked = packed + 1;
+                 if (!visited.has(nPacked)) { visited.add(nPacked); queue.push(nPacked); }
+             }
+          }
+          if (cx > 0) {
+             const nIdx = idx - 1;
+             if ((this.grid[nIdx] & GRID_ROAD)) {
+                 const nPacked = packed - 1;
+                 if (!visited.has(nPacked)) { visited.add(nPacked); queue.push(nPacked); }
+             }
+          }
+          if (cy + 1 < height) {
+             const nIdx = idx + width;
+             if ((this.grid[nIdx] & GRID_ROAD)) {
+                 const nPacked = packed + 0x10000;
+                 if (!visited.has(nPacked)) { visited.add(nPacked); queue.push(nPacked); }
+             }
+          }
+          if (cy > 0) {
+             const nIdx = idx - width;
+             if ((this.grid[nIdx] & GRID_ROAD)) {
+                 const nPacked = packed - 0x10000;
+                 if (!visited.has(nPacked)) { visited.add(nPacked); queue.push(nPacked); }
+             }
           }
       }
 
@@ -469,34 +500,82 @@ export class GeneticSolver {
       
       return false; // No excessive overlap
   }
-    private isRoadAt(x: number, y: number): boolean { return this.roadCells.has(`${x},${y}`); }
+    private isRoadAt(x: number, y: number): boolean {
+        if (!this.isInBounds(x, y, 1, 1)) return false;
+        return (this.grid[y * this.params.areaWidth + x] & GRID_ROAD) !== 0;
+    }
+
   private isAreaFree(x: number, y: number, w: number, h: number): boolean {
       if (!this.isInBounds(x, y, w, h)) return false;
+      const width = this.params.areaWidth;
       for(let i=0; i<w; i++) {
           for(let j=0; j<h; j++) {
-              if (this.occupied.has(`${x+i},${y+j}`)) return false;
+              if (this.grid[(y+j)*width + (x+i)] & GRID_OCCUPIED) return false;
           }
       }
       return true;
   }
+
   private placeExplicit(defId: string, x: number, y: number, uid: string, isModule: boolean = false, parentId?: string) {
       const def = this.definitions.find(d => d.id === defId);
       if (!def) return;
       this.currentGenome.push({ uid, definitionId: defId, x, y, rotation: 0, isModule, parentId });
+      const width = this.params.areaWidth;
+      const height = this.params.areaHeight;
+      const isRoad = defId === this.roadDefId;
+      const isWarehouse = defId === this.warehouseDefId || def.name.toLowerCase().includes('market');
+
       for(let i=0; i<def.width; i++) {
           for(let j=0; j<def.height; j++) {
-              const key = `${x+i},${y+j}`;
-              this.occupied.add(key);
-              if (defId === this.roadDefId) this.roadCells.add(key);
+              const idx = (y+j)*width + (x+i);
+              this.grid[idx] |= GRID_OCCUPIED;
+              if (isRoad) {
+                  this.grid[idx] |= GRID_ROAD;
+                  if (this.grid[idx] & GRID_WAREHOUSE_ADJACENT) {
+                      this.warehouseConnectionCount++;
+                  }
+              }
           }
       }
+
+      if (isWarehouse) {
+          this.markWarehousePerimeter(x, y, def.width, def.height);
+      }
   }
+
+  private markWarehousePerimeter(x: number, y: number, w: number, h: number) {
+      const width = this.params.areaWidth;
+      const height = this.params.areaHeight;
+
+      const mark = (px: number, py: number) => {
+          if (px >= 0 && px < width && py >= 0 && py < height) {
+              const idx = py * width + px;
+              if (!(this.grid[idx] & GRID_WAREHOUSE_ADJACENT)) {
+                  this.grid[idx] |= GRID_WAREHOUSE_ADJACENT;
+                  if (this.grid[idx] & GRID_ROAD) {
+                      this.warehouseConnectionCount++;
+                  }
+              }
+          }
+      };
+
+      for(let i=0; i<w; i++) { mark(x+i, y-1); mark(x+i, y+h); }
+      for(let j=0; j<h; j++) { mark(x-1, y+j); mark(x+w, y+j); }
+  }
+
   private place(defId: string, x: number, y: number) { this.placeExplicit(defId, x, y, generateId()); }
   private buildRoadRect(x: number, y: number) { 
       for(let i=0; i<this.BLOCK_W; i++) { this.ensureRoad(x+i, y); this.ensureRoad(x+i, y+this.BLOCK_H-1); } 
       for(let j=0; j<this.BLOCK_H; j++) { this.ensureRoad(x, y+j); this.ensureRoad(x+this.BLOCK_W-1, y+j); } 
   }
-    private ensureRoad(x: number, y: number) { if (!this.occupied.has(`${x},${y}`)) { this.place(this.roadDefId, x, y); } }
+    private ensureRoad(x: number, y: number) {
+        if (this.isInBounds(x, y, 1, 1)) {
+            const idx = y * this.params.areaWidth + x;
+            if (!(this.grid[idx] & GRID_OCCUPIED)) {
+                this.place(this.roadDefId, x, y);
+            }
+        }
+    }
   private isOccupied(x: number, y: number, w: number, h: number): boolean { return !this.isAreaFree(x, y, w, h); }
   private canPlace(x: number, y: number, w: number, h: number): boolean { return this.isAreaFree(x, y, w, h); }
   private isInBounds(x: number, y: number, w: number, h: number): boolean { return x >= 0 && y >= 0 && x + w <= this.params.areaWidth && y + h <= this.params.areaHeight; }
