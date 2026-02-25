@@ -1,4 +1,5 @@
 import fs from 'fs';
+import vm from 'vm';
 
 // Load params rates
 const paramsRates = JSON.parse(fs.readFileSync('/tmp/params_rates.json', 'utf8'));
@@ -7,13 +8,15 @@ const paramsRates = JSON.parse(fs.readFileSync('/tmp/params_rates.json', 'utf8')
 const genChainsContent = fs.readFileSync('./data/generatedProductionChains.ts', 'utf8');
 
 // Extract production chains from the file
-const chainsMatch = genChainsContent.match(/export const productionChains = (\[[\s\S]*?\]);/);
+const chainsMatch = genChainsContent.match(/export const productionChains[\s\S]*?=\s*(\[[\s\S]*?\]);/);
 if (!chainsMatch) {
     console.error('Could not find productionChains export');
     process.exit(1);
 }
 
-const chains = eval(chainsMatch[1]); // Parse the JavaScript array
+const sandbox = {};
+vm.createContext(sandbox);
+const chains = vm.runInNewContext(chainsMatch[1], sandbox); // Parse the JavaScript array securely
 
 // Calculate outputPerMinute for each chain
 const results = [];
