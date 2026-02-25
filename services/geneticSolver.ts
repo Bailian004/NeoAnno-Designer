@@ -8,6 +8,8 @@ export class GeneticSolver {
   private params: SolverParams;
   private definitions: BuildingDefinition[];
   private currentGenome: PlacedBuilding[] = [];
+  private defsMap: Map<string, BuildingDefinition> = new Map();
+  private placedWarehouses: PlacedBuilding[] = [];
   private blueprint: CityGenome | null = null;
   private mode: SolverMode;
 
@@ -43,10 +45,15 @@ export class GeneticSolver {
     
     const whDef = definitions.find(d => d.name.toLowerCase().includes('warehouse'));
     this.warehouseDefId = whDef ? whDef.id : '';
+
+    this.definitions.forEach(d => this.defsMap.set(d.id, d));
   }
 
   public init(genome?: CityGenome) {
       this.currentGenome = [];
+      this.placedWarehouses = [];
+      this.defsMap.clear();
+      this.definitions.forEach(d => this.defsMap.set(d.id, d));
       this.occupied.clear();
     this.roadCells.clear();
       this.errors = [];
@@ -224,6 +231,7 @@ export class GeneticSolver {
       if (!modDef) {
           modDef = { id: modDefId, name: moduleType, width: moduleSize.x, height: moduleSize.y, category: 'Production', color: '#789c4a' };
           this.definitions.push(modDef);
+          this.defsMap.set(modDef.id, modDef);
       }
 
       let modulesPlaced = 0;
@@ -382,11 +390,9 @@ export class GeneticSolver {
 
       // Collect warehouse/market road contact points
       const targetRoads = new Set<string>();
-      this.currentGenome.forEach(b => {
-          const def = this.definitions.find(d => d.id === b.definitionId);
+      this.placedWarehouses.forEach(b => {
+          const def = this.defsMap.get(b.definitionId);
           if (!def) return;
-          const isWarehouse = b.definitionId === this.warehouseDefId || def.name.toLowerCase().includes('market');
-          if (!isWarehouse) return;
           this.getAdjacentRoadCells(b.x, b.y, def.width, def.height).forEach(cell => {
               if (this.roadCells.has(cell)) targetRoads.add(cell);
           });
@@ -418,7 +424,7 @@ export class GeneticSolver {
   
   // REQUIREMENT 3: Check if service building placement would overlap coverage by more than 20%
   private hasExcessiveServiceOverlap(defId: string, x: number, y: number): boolean {
-      const def = this.definitions.find(d => d.id === defId);
+      const def = this.defsMap.get(defId);
       if (!def || def.category !== 'Public') return false;
       
       // Get the influence range/radius for this building
@@ -433,7 +439,7 @@ export class GeneticSolver {
       
       // Check all existing service buildings of the same type
       for (const placed of this.currentGenome) {
-          const placedDef = this.definitions.find(d => d.id === placed.definitionId);
+          const placedDef = this.defsMap.get(placed.definitionId);
           if (!placedDef || placedDef.category !== 'Public') continue;
           if (placed.definitionId !== defId) continue; // Only check same building type
           
@@ -480,9 +486,16 @@ export class GeneticSolver {
       return true;
   }
   private placeExplicit(defId: string, x: number, y: number, uid: string, isModule: boolean = false, parentId?: string) {
-      const def = this.definitions.find(d => d.id === defId);
+      const def = this.defsMap.get(defId);
       if (!def) return;
-      this.currentGenome.push({ uid, definitionId: defId, x, y, rotation: 0, isModule, parentId });
+
+      const building: PlacedBuilding = { uid, definitionId: defId, x, y, rotation: 0, isModule, parentId };
+      this.currentGenome.push(building);
+
+      if (defId === this.warehouseDefId || def.name.toLowerCase().includes('market')) {
+          this.placedWarehouses.push(building);
+      }
+
       for(let i=0; i<def.width; i++) {
           for(let j=0; j<def.height; j++) {
               const key = `${x+i},${y+j}`;
