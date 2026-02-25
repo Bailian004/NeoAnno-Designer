@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import { PlacedBuilding, GameConfig, BuildingDefinition } from '../types';
 import { CELL_SIZE } from '../constants';
+import { lightenColor } from '../utils/colorUtils';
 
 interface GridCanvasProps {
   gameConfig: GameConfig;
@@ -21,24 +22,6 @@ interface GridCanvasProps {
 }
 
 const isRoad = (def: BuildingDefinition) => def.id === 'Street_1x1' || def.name.toLowerCase().includes('road');
-
-// Helper to lighten hex color (mix with white)
-const lightenColor = (hex: string, percent: number) => {
-    // Strip hash
-    const num = parseInt(hex.replace('#', ''), 16);
-    // Bitwise split
-    let r = (num >> 16) + Math.round(255 * (percent / 100));
-    let g = (num >> 8 & 0x00FF) + Math.round(255 * (percent / 100));
-    let b = (num & 0x0000FF) + Math.round(255 * (percent / 100));
-    
-    // Clamp
-    r = Math.min(255, r);
-    g = Math.min(255, g);
-    b = Math.min(255, b);
-
-    // Reassemble
-    return '#' + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
-};
 
 export const GridCanvas: React.FC<GridCanvasProps> = ({
   gameConfig,
