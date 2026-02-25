@@ -24,10 +24,16 @@ export interface ProductionResult {
 
 // All matching now uses canonical names. No fuzzy or alias fallbacks.
 
+let _dependencyGraphCache: DependencyGraph | null = null;
+
 /**
  * Build a complete dependency graph of all production chains
  */
 export function buildDependencyGraph(): DependencyGraph {
+  if (_dependencyGraphCache) {
+    return _dependencyGraphCache;
+  }
+
   const nodes = new Map<string, ProductionNode>();
   const edges = new Map<string, string[]>();
   const consumers = new Map<string, string[]>();
@@ -135,7 +141,8 @@ export function buildDependencyGraph(): DependencyGraph {
     });
   });
 
-  return { nodes, edges, consumers };
+  _dependencyGraphCache = { nodes, edges, consumers };
+  return _dependencyGraphCache;
 }
 
 /**
