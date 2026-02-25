@@ -1,6 +1,7 @@
 // Extract remaining buildings and workforce tiers
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 // Read the reference file
 const filePath = path.join('/workspaces/NeoAnno-Designer/Helpful_info/Anno1800Calculator-master/js/params.js');
@@ -13,11 +14,12 @@ if (!match) {
   process.exit(1);
 }
 
-// Create a scope with window object
-const scope = { window: {} };
-eval('window.' + match[0].substring(0, match[0].length) + ';\n');
+// Create a sandbox to run the script
+const sandbox = {};
+vm.createContext(sandbox);
+vm.runInContext(match[0], sandbox);
 
-const factories = scope.window.factories;
+const factories = sandbox.factories;
 const allBuildings = Object.values(factories);
 
 console.log(`Total buildings in reference: ${allBuildings.length}`);
