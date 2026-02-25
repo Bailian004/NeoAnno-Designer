@@ -12,7 +12,8 @@ export class GeneticSolver {
   private mode: SolverMode;
 
   private spineQueue: string[] = []; // Monuments / Warehouses / Major Services (Church)
-  private localQueue: string[] = []; // Minor Services / Production (Pub, Fire)
+  private localQueue: string[] = []; // Minor Services (Pub, Fire)
+  private productionQueue: string[] = []; // Production Chains
   private houseQueue: string[] = []; // Residences / Farms
   
   private occupied: Set<string> = new Set();
@@ -60,6 +61,7 @@ export class GeneticSolver {
 
       const spine: string[] = [];
       const local: string[] = [];
+      const production: string[] = [];
       const houses: string[] = [];
 
       const allRequests: {id: string}[] = [];
@@ -79,18 +81,13 @@ export class GeneticSolver {
           if (this.mode === 'industry') {
               if (def.name.toLowerCase().includes('warehouse')) spine.push(id);
               else if (def.category === 'Production') {
-                  local.push(id); 
+                  production.push(id);
               } else local.push(id);
           } else {
                // CITY MODE SORTING
-               // NOTE: For now, allow Production buildings in city mode
-               // TODO: Separate production chains to external areas
                if (def.category === 'Production') {
-                  local.push(id); // Place in local queue
-                  // Skip the filter for now to allow full layouts
-               } else
-               
-               if (def.category === 'Public') {
+                  production.push(id); // Separate to production queue
+               } else if (def.category === 'Public') {
                   // Major services (Church, School, Bank) -> Spine
                   // Minor services (Pub, Fire, Police) -> Local
                   const r = def.influenceRadius || def.influenceRange || 0;
@@ -112,6 +109,7 @@ export class GeneticSolver {
 
       this.spineQueue = spine.sort(sizeSort);
       this.localQueue = local.sort(sizeSort);
+      this.productionQueue = production.sort(sizeSort);
       this.houseQueue = houses.sort(sizeSort);
   }
 
@@ -129,6 +127,7 @@ export class GeneticSolver {
       // --- INDUSTRY MODE ---
       if (this.mode === 'industry') {
           if (this.spineQueue.length > 0) placed = this.placeIndustryBuilding(this.spineQueue, true);
+          else if (this.productionQueue.length > 0) placed = this.placeIndustryBuilding(this.productionQueue, false);
           else if (this.localQueue.length > 0) placed = this.placeIndustryBuilding(this.localQueue, false);
           else if (this.houseQueue.length > 0) placed = this.placeIndustryBuilding(this.houseQueue, false);
           else { this.isFinished = true; return; }
@@ -152,7 +151,10 @@ export class GeneticSolver {
   }
 
   private skipFailedItem() {
-      const q = this.spineQueue.length > 0 ? this.spineQueue : this.localQueue.length > 0 ? this.localQueue : this.houseQueue;
+      const q = this.spineQueue.length > 0 ? this.spineQueue :
+                this.productionQueue.length > 0 ? this.productionQueue :
+                this.localQueue.length > 0 ? this.localQueue :
+                this.houseQueue;
       if(q.length > 0) {
           const id = q.shift()!;
           const name = this.definitions.find(d => d.id === id)?.name || id;
@@ -252,7 +254,7 @@ export class GeneticSolver {
 
   // --- CITY LOGIC (RESTORED) ---
   private processChunk(u: number, v: number): boolean {
-      if (this.houseQueue.length === 0 && this.localQueue.length === 0 && this.spineQueue.length === 0) return false;
+      if (this.houseQueue.length === 0 && this.localQueue.length === 0 && this.spineQueue.length === 0 && this.productionQueue.length === 0) return false;
 
       const x = this.center.x + (u * this.BLOCK_W);
       let y = 0; 
@@ -272,6 +274,18 @@ export class GeneticSolver {
           }
       }
       if (gene === BlockGene.EMPTY) return false;
+
+      // 0. Industry Gene Handling
+      if (gene === BlockGene.INDUSTRY_LIGHT || gene === BlockGene.INDUSTRY_HEAVY) {
+           this.buildRoadRect(x, y);
+           if (this.productionQueue.length > 0) {
+               this.fillCityBlock(x, y, this.productionQueue);
+               return true;
+           }
+           // Fallback if productionQueue empty but industry block? Maybe leave empty?
+           // For now, return false to skip or let it fall through if we want mixed (but we don't).
+           return false;
+      }
 
       // 1. Service Hub (Spine Queue) - Major Public Buildings
       if (gene === BlockGene.SERVICE_HUB || gene === BlockGene.RESIDENTIAL_TIER2) {
@@ -321,6 +335,14 @@ export class GeneticSolver {
       // Fill rest with houses
       if (this.houseQueue.length > 0) {
           this.fillCityBlock(x, y, this.houseQueue);
+          return true;
+      }
+
+      // 3. Fallback: Production Area
+      // If no city buildings left, use available blocks for production
+      if (this.productionQueue.length > 0 && this.houseQueue.length === 0 && this.localQueue.length === 0 && this.spineQueue.length === 0) {
+          this.buildRoadRect(x, y);
+          this.fillCityBlock(x, y, this.productionQueue);
           return true;
       }
 
