@@ -7,6 +7,8 @@ export default {
     "./pages/**/*.{ts,tsx}",
     "./services/**/*.{ts,tsx}",
     "./utils/**/*.{ts,tsx}",
+    "./src/**/*.{ts,tsx}",
+    "./state/**/*.{ts,tsx}",
   ],
   theme: {
     extend: {},
