@@ -22,6 +22,25 @@ export interface ProductionResult {
   workforce: Record<string, number>;
 }
 
+export interface ProducerSelectionStrategy {
+  /**
+   * Select a producer from a list of candidates.
+   * @param candidates Array of building names that produce the good
+   * @param graph The dependency graph
+   * @param context Information about the request
+   * @returns The selected building name, or undefined if none suitable
+   */
+  select(
+    candidates: string[],
+    graph: DependencyGraph,
+    context: { targetGood: string, rateNeeded: number }
+  ): string | undefined;
+}
+
+export const defaultStrategy: ProducerSelectionStrategy = {
+  select: (candidates) => candidates[0]
+};
+
 // All matching now uses canonical names. No fuzzy or alias fallbacks.
 
 /**
@@ -151,7 +170,8 @@ export function calculateUpstreamProduction(
   targetGood: string,
   targetRate: number, // tons per minute needed
   graph: DependencyGraph,
-  includeElectricity: boolean = false
+  includeElectricity: boolean = false,
+  strategy: ProducerSelectionStrategy = defaultStrategy
 ): ProductionRequirement[] {
   const requirements: Map<string, ProductionRequirement> = new Map();
   const visited = new Set<string>();
@@ -175,8 +195,10 @@ export function calculateUpstreamProduction(
       return;
     }
 
-    // Use first producer (TODO: allow user selection or best match)
-    const producer = producers[0];
+    // Use strategy to select producer
+    const producer = strategy.select(producers, graph, { targetGood: good, rateNeeded });
+    if (!producer) return;
+
     const node = graph.nodes.get(producer);
     if (!node) return;
 
@@ -220,7 +242,8 @@ export function calculateUpstreamProduction(
 export function optimizeProductionChain(
   consumption: Record<string, number>, // good -> tons per minute
   includeElectricity: boolean = false,
-  tradeGoods: Set<string> = new Set() // goods to import instead of produce
+  tradeGoods: Set<string> = new Set(), // goods to import instead of produce
+  strategy: ProducerSelectionStrategy = defaultStrategy
 ): Record<string, number> {
   const graph = buildDependencyGraph();
   const allRequirements = new Map<string, number>();
@@ -229,7 +252,7 @@ export function optimizeProductionChain(
     // Skip if trading this good
     if (tradeGoods.has(good)) return;
 
-    const requirements = calculateUpstreamProduction(good, rate, graph, includeElectricity);
+    const requirements = calculateUpstreamProduction(good, rate, graph, includeElectricity, strategy);
     
     requirements.forEach(req => {
       const current = allRequirements.get(req.buildingName) || 0;
@@ -246,7 +269,8 @@ export function optimizeProductionChain(
 export function optimizeProductionChainWithWorkforce(
   consumption: Record<string, number>,
   includeElectricity: boolean = false,
-  tradeGoods: Set<string> = new Set()
+  tradeGoods: Set<string> = new Set(),
+  strategy: ProducerSelectionStrategy = defaultStrategy
 ): ProductionResult {
   const graph = buildDependencyGraph();
   const allRequirements = new Map<string, number>();
@@ -255,7 +279,7 @@ export function optimizeProductionChainWithWorkforce(
   Object.entries(consumption).forEach(([good, rate]) => {
     if (tradeGoods.has(good)) return;
 
-    const requirements = calculateUpstreamProduction(good, rate, graph, includeElectricity);
+    const requirements = calculateUpstreamProduction(good, rate, graph, includeElectricity, strategy);
     requirements.forEach(req => {
       const current = allRequirements.get(req.buildingName) || 0;
       const newCount = current + req.count;
