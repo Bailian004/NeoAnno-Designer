@@ -5,6 +5,7 @@
 
 import { BuildingDefinition, PlacedBuilding } from '../types';
 import { PlacementPattern, ALL_PATTERNS } from '../data/layoutPatterns';
+import { v4 as uuidv4 } from 'uuid';
 
 export interface PlacementContext {
   areaWidth: number;
@@ -78,7 +79,7 @@ function tryPlacePattern(
           if (!def) return;
 
           const placed: PlacedBuilding = {
-            uid: Math.random().toString(36).substring(2, 9),
+            uid: uuidv4(),
             definitionId: def.id,
             x: x + patternBuilding.relativeX,
             y: y + patternBuilding.relativeY,
@@ -155,7 +156,7 @@ function tryPlaceSimple(
     for (const pos of positions) {
       if (canPlaceAt(pos.x, pos.y, def, context)) {
         const placed: PlacedBuilding = {
-          uid: Math.random().toString(36).substring(2, 9),
+          uid: uuidv4(),
           definitionId: def.id,
           x: pos.x,
           y: pos.y,
@@ -266,7 +267,7 @@ export function placeMonument(
   for (const pos of searchOrder) {
     if (canPlaceAt(pos.x, pos.y, def, context)) {
       const placed: PlacedBuilding = {
-        uid: Math.random().toString(36).substring(2, 9),
+        uid: uuidv4(),
         definitionId: def.id,
         x: pos.x,
         y: pos.y,

@@ -1,6 +1,7 @@
 import { BuildingDefinition, PlacedBuilding, SolverParams, CityGenome, BlockGene } from "../types";
+import { v4 as uuidv4 } from 'uuid';
 
-const generateId = () => Math.random().toString(36).substring(2, 9);
+const generateId = () => uuidv4();
 
 export type SolverMode = 'city' | 'industry';
 
