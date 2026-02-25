@@ -7,6 +7,7 @@ export type SolverMode = 'city' | 'industry';
 export class GeneticSolver {
   private params: SolverParams;
   private definitions: BuildingDefinition[];
+  private definitionsMap: Map<string, BuildingDefinition>;
   private currentGenome: PlacedBuilding[] = [];
   private blueprint: CityGenome | null = null;
   private mode: SolverMode;
@@ -35,6 +36,7 @@ export class GeneticSolver {
   constructor(params: SolverParams, definitions: BuildingDefinition[], mode: SolverMode = 'city') {
     this.params = params;
     this.definitions = definitions;
+    this.definitionsMap = new Map(definitions.map(d => [d.id, d]));
     this.mode = mode;
     this.center = { x: Math.floor(params.areaWidth / 2), y: Math.floor(params.areaHeight / 2) };
     
@@ -64,7 +66,7 @@ export class GeneticSolver {
 
       const allRequests: {id: string}[] = [];
       Object.entries(this.params.targetCounts).forEach(([id, count]) => {
-        let def = this.definitions.find(d => d.id === id);
+        let def = this.definitionsMap.get(id);
         if (!def) def = this.definitions.find(d => d.name.toLowerCase() === id.toLowerCase() || d.name.toLowerCase().includes(id.toLowerCase()));
         if (!def) {
             // Ignore module definitions in request list, they are implicit
@@ -75,7 +77,7 @@ export class GeneticSolver {
       });
 
       allRequests.forEach(({id}) => {
-          const def = this.definitions.find(d => d.id === id)!;
+          const def = this.definitionsMap.get(id)!;
           if (this.mode === 'industry') {
               if (def.name.toLowerCase().includes('warehouse')) spine.push(id);
               else if (def.category === 'Production') {
@@ -105,8 +107,8 @@ export class GeneticSolver {
       });
 
       const sizeSort = (a: string, b: string) => {
-          const dA = this.definitions.find(d => d.id === a)!;
-          const dB = this.definitions.find(d => d.id === b)!;
+          const dA = this.definitionsMap.get(a)!;
+          const dB = this.definitionsMap.get(b)!;
           return (dB.width * dB.height) - (dA.width * dA.height);
       };
 
@@ -155,7 +157,7 @@ export class GeneticSolver {
       const q = this.spineQueue.length > 0 ? this.spineQueue : this.localQueue.length > 0 ? this.localQueue : this.houseQueue;
       if(q.length > 0) {
           const id = q.shift()!;
-          const name = this.definitions.find(d => d.id === id)?.name || id;
+          const name = this.definitionsMap.get(id)?.name || id;
           this.errors.push(`Could not place: ${name}`);
       }
   }
@@ -164,7 +166,7 @@ export class GeneticSolver {
   private placeIndustryBuilding(queue: string[], isWarehouse: boolean): boolean {
       if (queue.length === 0) return false;
       const id = queue[0];
-      const def = this.definitions.find(d => d.id === id)!;
+      const def = this.definitionsMap.get(id)!;
       
       const searchRadius = Math.min(this.params.areaWidth, 150); 
       const step = 1; 
@@ -220,10 +222,11 @@ export class GeneticSolver {
           else if (moduleSize.x === 4 && moduleSize.y === 4) modDefId = 'Module_Pasture_4x4';
       }
 
-      let modDef = this.definitions.find(d => d.id === modDefId);
+      let modDef = this.definitionsMap.get(modDefId);
       if (!modDef) {
           modDef = { id: modDefId, name: moduleType, width: moduleSize.x, height: moduleSize.y, category: 'Production', color: '#789c4a' };
           this.definitions.push(modDef);
+          this.definitionsMap.set(modDef.id, modDef);
       }
 
       let modulesPlaced = 0;
@@ -279,7 +282,7 @@ export class GeneticSolver {
           // Try to place a major service from Spine
           if (this.spineQueue.length > 0) {
               const svcId = this.spineQueue[0];
-              const svcDef = this.definitions.find(d => d.id === svcId)!;
+              const svcDef = this.definitionsMap.get(svcId)!;
               
               // Try Center placement
               const cx = x + Math.floor((this.BLOCK_W - svcDef.width)/2);
@@ -306,7 +309,7 @@ export class GeneticSolver {
       
       if (this.localQueue.length > 0) {
           const svcId = this.localQueue[0];
-          const svcDef = this.definitions.find(d => d.id === svcId)!;
+          const svcDef = this.definitionsMap.get(svcId)!;
           // Try corner placement for small services
           // REQUIREMENT 2: Must be adjacent to road in city mode
           // REQUIREMENT 3: Check service overlap
@@ -339,7 +342,7 @@ export class GeneticSolver {
           while (px <= maxX) {
               if (queue.length === 0) return;
               const id = queue[0];
-              const def = this.definitions.find(d => d.id === id)!;
+              const def = this.definitionsMap.get(id)!;
               
               // REQUIREMENT 2: All buildings in city mode must be adjacent to roads
               if (this.canPlace(px, py, def.width, def.height) &&
@@ -383,7 +386,7 @@ export class GeneticSolver {
       // Collect warehouse/market road contact points
       const targetRoads = new Set<string>();
       this.currentGenome.forEach(b => {
-          const def = this.definitions.find(d => d.id === b.definitionId);
+          const def = this.definitionsMap.get(b.definitionId);
           if (!def) return;
           const isWarehouse = b.definitionId === this.warehouseDefId || def.name.toLowerCase().includes('market');
           if (!isWarehouse) return;
@@ -418,7 +421,7 @@ export class GeneticSolver {
   
   // REQUIREMENT 3: Check if service building placement would overlap coverage by more than 20%
   private hasExcessiveServiceOverlap(defId: string, x: number, y: number): boolean {
-      const def = this.definitions.find(d => d.id === defId);
+      const def = this.definitionsMap.get(defId);
       if (!def || def.category !== 'Public') return false;
       
       // Get the influence range/radius for this building
@@ -433,7 +436,7 @@ export class GeneticSolver {
       
       // Check all existing service buildings of the same type
       for (const placed of this.currentGenome) {
-          const placedDef = this.definitions.find(d => d.id === placed.definitionId);
+          const placedDef = this.definitionsMap.get(placed.definitionId);
           if (!placedDef || placedDef.category !== 'Public') continue;
           if (placed.definitionId !== defId) continue; // Only check same building type
           
@@ -480,7 +483,7 @@ export class GeneticSolver {
       return true;
   }
   private placeExplicit(defId: string, x: number, y: number, uid: string, isModule: boolean = false, parentId?: string) {
-      const def = this.definitions.find(d => d.id === defId);
+      const def = this.definitionsMap.get(defId);
       if (!def) return;
       this.currentGenome.push({ uid, definitionId: defId, x, y, rotation: 0, isModule, parentId });
       for(let i=0; i<def.width; i++) {
