@@ -734,6 +734,24 @@ const resources1800: Record<string, {name: string, icon?: string}> = {
   steel_beams: { name: 'Steel Beams' }
 };
 
+// --- MISSING BUILDINGS LOADER ---
+const RAW_IDS = new Set(RAW_BUILDINGS.map(b => b.Identifier));
+const EXTRA_IDS = new Set(EXTRA_1800_NONRAW.map(b => b.id));
+
+const MISSING_OVERRIDES = Object.entries(GAME_LOGIC_OVERRIDES)
+  .filter(([id]) => !RAW_IDS.has(id) && !id.startsWith('Module_') && !EXTRA_IDS.has(id))
+  .map(([id, def]) => {
+     return {
+         id,
+         name: def.name || id,
+         width: def.width || 4,
+         height: def.height || 4,
+         color: def.color || '#A16207', // Default to Production color
+         category: def.category || 'Production',
+         ...def
+     } as BuildingDefinition;
+  });
+
 // --- CONFIG EXPORT ---
 export const ANNO_GAMES: Record<AnnoTitle, GameConfig> = {
   [AnnoTitle.ANNO_1800]: {
@@ -747,7 +765,9 @@ export const ANNO_GAMES: Record<AnnoTitle, GameConfig> = {
             .filter(([id]) => id.startsWith('Module_'))
         .map(([id, def]) => ({ id, ...def } as BuildingDefinition))),
       // APPEND NON-RAW INFRASTRUCTURE/PUBLIC/RESIDENCE ENTRIES
-      ...EXTRA_1800_NONRAW
+      ...EXTRA_1800_NONRAW,
+      // APPEND MISSING OVERRIDES (e.g. Production Buildings)
+      ...MISSING_OVERRIDES
     ],
     resources: resources1800
   },

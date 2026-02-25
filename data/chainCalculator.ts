@@ -5,11 +5,25 @@
 
 import { PRODUCTION_CHAINS, ProductionChain, ProductionChainNode } from './productionChains';
 import { GOOD_CONSUMPTION } from './goodConsumption';
+import { ANNO_GAMES } from './annoData';
+import { AnnoTitle } from '../types';
 
 export interface ChainCalculationResult {
   finalProduct: string;
   buildingsNeeded: Map<string, number>;
   totalWorkforce: Map<string, number>;
+}
+
+function getBuildingProductionRate(buildingName: string): number {
+  const buildings = ANNO_GAMES[AnnoTitle.ANNO_1800].buildings;
+  const building = buildings.find(b => b.name === buildingName || b.id === buildingName);
+
+  if (building?.production?.outputs && building.production.outputs.length > 0 && building.production.cycleTime) {
+    const output = building.production.outputs[0];
+    // Rate = (60 / cycleTime_seconds) * output_amount
+    return (60 / building.production.cycleTime) * output.amount;
+  }
+  return 0;
 }
 
 /**
@@ -31,10 +45,16 @@ export function calculateChainForGood(
   const totalWorkforce = new Map<string, number>();
 
   // Calculate main building count
-  // TODO: Get actual production rates from annoData or another source
-  // For now, assume 1 unit per cycle
-  const assumedRate = 2.0; // tons per minute (placeholder)
-  const mainBuildingCount = Math.ceil(ratePerMinute / assumedRate);
+  const productionRate = getBuildingProductionRate(chain.buildingName);
+  let mainBuildingCount: number;
+
+  if (productionRate > 0) {
+    mainBuildingCount = Math.ceil(ratePerMinute / productionRate);
+  } else {
+    // Fallback if no rate found (maintains previous behavior)
+    const assumedRate = 2.0;
+    mainBuildingCount = Math.ceil(ratePerMinute / assumedRate);
+  }
   
   buildingsNeeded.set(chain.buildingName, mainBuildingCount);
 

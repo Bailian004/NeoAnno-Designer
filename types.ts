@@ -62,6 +62,7 @@ export interface BuildingDefinition {
       inputs?: ResourceRate[];
       outputs?: ResourceRate[];
       workforce?: { type: string; amount: number }; // Workforce needed to operate
+      cycleTime?: number; // Time in seconds to complete one production cycle
   };
   residence?: {
       populationType: string; // e.g. 'Farmer'
